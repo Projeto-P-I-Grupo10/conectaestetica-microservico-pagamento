@@ -1,5 +1,6 @@
 package school.sptech.messaging;
 
+import com.mercadopago.exceptions.MPApiException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -31,12 +32,23 @@ public class PagamentoConsumer {
             log.warn("[PAGAMENTO] Mensagem descartada (erro de negócio) para idCurso={} idUsuario={}: {}",
                     mensagem.idCurso(), mensagem.idUsuario(), e.getMessage());
             throw new AmqpRejectAndDontRequeueException(e.getMessage(), e);
+        } catch (MPApiException e) {
+            if (ehRecusaDefinitiva(e.getStatusCode())) {
+                log.warn("[PAGAMENTO] Mercado Pago recusou o PIX (status {}) para idCurso={} idUsuario={}; mensagem enviada para a DLQ",
+                        e.getStatusCode(), mensagem.idCurso(), mensagem.idUsuario());
+                throw new AmqpRejectAndDontRequeueException("Mercado Pago recusou o PIX (status " + e.getStatusCode() + ")", e);
+            }
+            log.error("[PAGAMENTO] Erro temporário do Mercado Pago (status {}) para idCurso={} idUsuario={}",
+                    e.getStatusCode(), mensagem.idCurso(), mensagem.idUsuario(), e);
+            throw new RuntimeException("Falha ao processar pagamento.criado", e);
         } catch (Exception e) {
-            // Erro possivelmente transitorio (ex.: Mercado Pago indisponivel):
-            // relanca para o container aplicar retry/requeue.
             log.error("[PAGAMENTO] Falha ao processar pagamento.criado para idCurso={} idUsuario={}",
                     mensagem.idCurso(), mensagem.idUsuario(), e);
             throw new RuntimeException("Falha ao processar pagamento.criado", e);
         }
+    }
+
+    static boolean ehRecusaDefinitiva(int statusCode) {
+        return statusCode >= 400 && statusCode < 500 && statusCode != 408 && statusCode != 429;
     }
 }

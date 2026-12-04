@@ -28,6 +28,9 @@ public class PagamentoService {
 
     private static final Logger log = LoggerFactory.getLogger(PagamentoService.class);
 
+    private static final String STATUS_PENDENTE = "pendente";
+    private static final String STATUS_ERRO = "erro";
+
     private final IPagamentoRepository repository;
     private final StatusPagamentoCache statusCache;
     private final PagamentoAprovadoPublisher aprovadoPublisher;
@@ -84,13 +87,14 @@ public class PagamentoService {
     }
 
     public PagamentoResponse criarPagamentoPix(Pagamento pagamento, String email) throws Exception {
-        Optional<Pagamento> existente = repository.findByIdUsuarioAndIdTurmaAndStatus(
+        boolean existePendenteValido = repository.existsByIdUsuarioAndIdTurmaAndStatusAndDataExpiracaoAfter(
                 pagamento.getIdUsuario(),
                 pagamento.getIdTurma(),
-                "pendente"
+                STATUS_PENDENTE,
+                LocalDateTime.now()
         );
 
-        if (existente.isPresent()) {
+        if (existePendenteValido) {
             throw new IllegalStateException("Já existe um pagamento PIX pendente para este curso e usuário.");
         }
 
@@ -108,7 +112,7 @@ public class PagamentoService {
                 .withOffsetSameInstant(ZoneOffset.UTC);
         log.info("[PAGAMENTO] QR PIX expira em {} min (até {})", expiracaoMinutos, dataExpiracao);
 
-        pagamento.setStatus("pendente");
+        pagamento.setStatus(STATUS_PENDENTE);
         pagamento.setDataExpiracao(dataExpiracao);
         // salva primeiro no banco para gerar o ID
         Pagamento salvo = repository.save(pagamento);
@@ -153,10 +157,24 @@ public class PagamentoService {
                     transactionData.getQrCodeBase64(),
                     transactionData.getQrCode(),
                     salvo.getDataExpiracao());
-        } catch (MPApiException e) {
-            log.error("[PAGAMENTO] Erro do Mercado Pago (status {}): {}",
-                    e.getStatusCode(), e.getApiResponse().getContent());
+        } catch (Exception e) {
+            if (e instanceof MPApiException mpErro) {
+                log.error("[PAGAMENTO] Erro do Mercado Pago (status {}): {}",
+                        mpErro.getStatusCode(),
+                        mpErro.getApiResponse() != null ? mpErro.getApiResponse().getContent() : null);
+            }
+            marcarFalhaNaCriacao(salvo);
             throw e;
+        }
+    }
+
+    private void marcarFalhaNaCriacao(Pagamento salvo) {
+        try {
+            repository.atualizarStatusSeNaoFinal(salvo.getId(), STATUS_ERRO, StatusPagamentoCache.STATUS_FINAIS);
+            log.warn("[PAGAMENTO] Falha ao criar o PIX no Mercado Pago; pagamento {} marcado como {}",
+                    salvo.getId(), STATUS_ERRO);
+        } catch (RuntimeException e) {
+            log.error("[PAGAMENTO] Não foi possível marcar o pagamento {} como {}", salvo.getId(), STATUS_ERRO, e);
         }
     }
 
