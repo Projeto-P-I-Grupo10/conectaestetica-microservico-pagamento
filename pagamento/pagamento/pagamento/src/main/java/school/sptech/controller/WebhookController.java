@@ -56,7 +56,7 @@ public class WebhookController {
 
                 if ("approved".equals(payment.getStatus())) {
                     System.out.println("✅ PAGAMENTO APROVADO");
-                    service.atulizarStatus("APPROVED", idPagamento);
+                    service.atulizarStatus("APPROVED", idPagamento, payment.getDateApproved());
                 }
 
                 if ("pending".equals(payment.getStatus())) {
@@ -65,9 +65,9 @@ public class WebhookController {
 
                 if ("cancelled".equals(payment.getStatus())) {
                     if ("expired".equals(payment.getStatusDetail())) {
-                        service.atulizarStatus("EXPIRED", idPagamento);
+                        service.atulizarStatus("EXPIRED", idPagamento, null);
                     } else {
-                        service.atulizarStatus("CANCELLED", idPagamento);
+                        service.atulizarStatus("CANCELLED", idPagamento, null);
                     };
                 }
             }
