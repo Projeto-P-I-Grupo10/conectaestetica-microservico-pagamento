@@ -7,7 +7,6 @@ import school.sptech.model.Pagamento;
 import school.sptech.service.PagamentoService;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.LocalDateTime;
 import java.util.Map;
 
 @RestController
@@ -29,7 +28,6 @@ public class PagamentoController {
             pagamento.setIdUsuario(body.getIdUsuario());
             pagamento.setMetodoPagamento(body.getMetodoPagamento());
             pagamento.setValor(body.getValor());
-            pagamento.setDataPagamento(LocalDateTime.now());
             return ResponseEntity.status(200).body(service.criarPagamentoPix(pagamento, body.getEmail()));
     }
 

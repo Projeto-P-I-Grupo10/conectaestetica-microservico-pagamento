@@ -1,18 +1,18 @@
 package school.sptech.dto;
 
-import java.time.LocalDateTime;
+import java.time.Instant;
 
 public class PagamentoResponse {
     private String qrCodeImage;
     private String qrCode;
-    private LocalDateTime dataExpiracao;
+    private Instant dataExpiracao;
 
     public PagamentoResponse(String qrCodeImage, String qrCode) {
         this.qrCodeImage = qrCodeImage;
         this.qrCode = qrCode;
     }
 
-    public PagamentoResponse(String qrCodeImage, String qrCode, LocalDateTime dataExpiracao) {
+    public PagamentoResponse(String qrCodeImage, String qrCode, Instant dataExpiracao) {
         this.qrCodeImage = qrCodeImage;
         this.qrCode = qrCode;
         this.dataExpiracao = dataExpiracao;
@@ -34,11 +34,11 @@ public class PagamentoResponse {
         this.qrCode = qrCode;
     }
 
-    public LocalDateTime getDataExpiracao() {
+    public Instant getDataExpiracao() {
         return dataExpiracao;
     }
 
-    public void setDataExpiracao(LocalDateTime dataExpiracao) {
+    public void setDataExpiracao(Instant dataExpiracao) {
         this.dataExpiracao = dataExpiracao;
     }
 }

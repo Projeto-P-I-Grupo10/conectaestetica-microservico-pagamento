@@ -17,10 +17,12 @@ import school.sptech.messaging.PagamentoAprovadoPublisher;
 import school.sptech.model.Pagamento;
 import school.sptech.repository.IPagamentoRepository;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
-import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
 @Service
@@ -30,15 +32,14 @@ public class PagamentoService {
 
     private static final String STATUS_PENDENTE = "pendente";
     private static final String STATUS_ERRO = "erro";
+    private static final String STATUS_APROVADO = "approved";
 
     private final IPagamentoRepository repository;
     private final StatusPagamentoCache statusCache;
     private final PagamentoAprovadoPublisher aprovadoPublisher;
 
-    /**
-     * Tempo de validade do QR Code PIX, em minutos. Configurável via
-     * mercadopago.pix.expiracao-minutos (env PIX_EXPIRACAO_MINUTOS). Padrão: 10.
-     */
+    private final Clock relogio;
+
     @Value("${mercadopago.pix.expiracao-minutos:10}")
     private long expiracaoMinutos;
 
@@ -52,10 +53,12 @@ public class PagamentoService {
 
     public PagamentoService(IPagamentoRepository repository,
                             StatusPagamentoCache statusCache,
-                            PagamentoAprovadoPublisher aprovadoPublisher) {
+                            PagamentoAprovadoPublisher aprovadoPublisher,
+                            Clock relogio) {
         this.repository = repository;
         this.statusCache = statusCache;
         this.aprovadoPublisher = aprovadoPublisher;
+        this.relogio = relogio;
     }
 
     public void processarPagamentoCriado(PagamentoCriadoMessage mensagem) throws Exception {
@@ -67,7 +70,6 @@ public class PagamentoService {
         pagamento.setIdUsuario(mensagem.idUsuario());
         pagamento.setMetodoPagamento(mensagem.metodoPagamento());
         pagamento.setValor(mensagem.valor());
-        pagamento.setDataPagamento(LocalDateTime.now());
 
         criarPagamentoPix(pagamento, mensagem.email());
     }
@@ -83,15 +85,30 @@ public class PagamentoService {
         return new PagamentoResponse(
                 pagamento.getQrCodeBase64(),
                 pagamento.getQrCode(),
-                pagamento.getDataExpiracao());
+                paraInstante(pagamento.getDataExpiracao()));
+    }
+
+    private Instant paraInstante(LocalDateTime gravadoNoBanco) {
+        return gravadoNoBanco == null ? null : gravadoNoBanco.atZone(relogio.getZone()).toInstant();
+    }
+
+    private LocalDateTime paraColuna(Instant instante) {
+        return LocalDateTime.ofInstant(instante, relogio.getZone());
     }
 
     public PagamentoResponse criarPagamentoPix(Pagamento pagamento, String email) throws Exception {
+        if (repository.existsByIdUsuarioAndIdTurmaAndStatusIgnoreCase(
+                pagamento.getIdUsuario(), pagamento.getIdTurma(), STATUS_APROVADO)) {
+            throw new IllegalStateException("Curso já comprado por este usuário.");
+        }
+
+        Instant agora = Instant.now(relogio);
+
         boolean existePendenteValido = repository.existsByIdUsuarioAndIdTurmaAndStatusAndDataExpiracaoAfter(
                 pagamento.getIdUsuario(),
                 pagamento.getIdTurma(),
                 STATUS_PENDENTE,
-                LocalDateTime.now()
+                paraColuna(agora)
         );
 
         if (existePendenteValido) {
@@ -104,16 +121,12 @@ public class PagamentoService {
                 .email(email)
                 .build();
 
-        // instante de expiração: calculado uma vez e usado tanto para o Mercado Pago
-        // (em UTC) quanto para persistir/retornar ao front (hora local do servidor).
-        LocalDateTime dataExpiracao = LocalDateTime.now().plusMinutes(expiracaoMinutos);
-        OffsetDateTime expiracao = dataExpiracao.atZone(ZoneId.systemDefault())
-                .toOffsetDateTime()
-                .withOffsetSameInstant(ZoneOffset.UTC);
-        log.info("[PAGAMENTO] QR PIX expira em {} min (até {})", expiracaoMinutos, dataExpiracao);
+        Instant expiraEm = agora.plus(expiracaoMinutos, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.MILLIS);
+        log.info("[PAGAMENTO] QR PIX expira em {} min (até {})", expiracaoMinutos, expiraEm);
 
         pagamento.setStatus(STATUS_PENDENTE);
-        pagamento.setDataExpiracao(dataExpiracao);
+        pagamento.setDataPagamento(paraColuna(agora));
+        pagamento.setDataExpiracao(paraColuna(expiraEm));
         // salva primeiro no banco para gerar o ID
         Pagamento salvo = repository.save(pagamento);
 
@@ -127,7 +140,7 @@ public class PagamentoService {
                         .transactionAmount(pagamento.getValor())
                         .paymentMethodId("pix")
                         .payer(payer)
-                        .dateOfExpiration(expiracao)
+                        .dateOfExpiration(OffsetDateTime.ofInstant(expiraEm, ZoneOffset.UTC))
                         .description("Pagamento PIX teste")
                         // referencia o id do pagamento da nossa base num atributo do Mercado Pago
                         .externalReference(salvo.getId().toString());
@@ -151,12 +164,12 @@ public class PagamentoService {
             repository.save(salvo);
 
             log.info("[PAGAMENTO] PIX criado: idMercadoPago={} status={} expiraEm={}",
-                    resposta.getId(), resposta.getStatus(), salvo.getDataExpiracao());
+                    resposta.getId(), resposta.getStatus(), expiraEm);
 
             return new PagamentoResponse(
                     transactionData.getQrCodeBase64(),
                     transactionData.getQrCode(),
-                    salvo.getDataExpiracao());
+                    expiraEm);
         } catch (Exception e) {
             if (e instanceof MPApiException mpErro) {
                 log.error("[PAGAMENTO] Erro do Mercado Pago (status {}): {}",
@@ -246,7 +259,7 @@ public class PagamentoService {
                 pagamento.getIdTurma(),
                 pagamento.getIdUsuario(),
                 pagamento.getValor(),
-                dataAprovacao != null ? dataAprovacao : OffsetDateTime.now()));
+                dataAprovacao != null ? dataAprovacao : OffsetDateTime.now(relogio)));
     }
 
     private boolean ehPagamentoMaisRecente(Pagamento pagamento) {

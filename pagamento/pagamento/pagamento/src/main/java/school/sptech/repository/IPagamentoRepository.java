@@ -16,6 +16,8 @@ public interface IPagamentoRepository extends JpaRepository<Pagamento,Long> {
     boolean existsByIdUsuarioAndIdTurmaAndStatusAndDataExpiracaoAfter(
             Long idUsuario, Long idTurma, String status, LocalDateTime agora);
 
+    boolean existsByIdUsuarioAndIdTurmaAndStatusIgnoreCase(Long idUsuario, Long idTurma, String status);
+
     // Pode existir mais de um pagamento para o mesmo (curso, usuário) ao longo do
     // tempo (ex.: um PIX anterior expirou/cancelou e outro foi criado). Retorna o
     // mais recente (maior id) para evitar NonUniqueResultException.
