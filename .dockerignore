@@ -1,6 +1,0 @@
-target
-.idea
-.mvn
-.git
-.env
-*.iml
